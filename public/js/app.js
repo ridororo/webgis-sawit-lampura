@@ -29,6 +29,7 @@ const state = {
   currentPeriodIdx: 0,
   polygonMode: 'priority', // 'priority' | 'suitability' | 'rainfall'
   pickMode: null, // null | 'pks' | 'buffer'
+  isAddPksMode: false,
   customBufferPoint: null,
   lastBufferResult: null,
 };
@@ -49,6 +50,12 @@ const map = L.map('map', {
   zoom: 10,
   layers: [esriWorldImagery],
 });
+
+const controlPanelEl = document.getElementById('controlPanel');
+if (controlPanelEl) {
+  L.DomEvent.disableScrollPropagation(controlPanelEl);
+  L.DomEvent.disableClickPropagation(controlPanelEl);
+}
 
 // Pane khusus jaringan jalan di atas poligon kecamatan dan di bawah marker PKS
 map.createPane('roadPane');
@@ -451,10 +458,50 @@ function renderKecamatanLayer() {
           handleMapPickClick(e.latlng);
           return;
         }
-        handleMapInspectClick(e.latlng);
+        L.popup({ maxWidth: 320 })
+          .setLatLng(e.latlng)
+          .setContent(buildKecamatanPopupHtml(feature.properties))
+          .openOn(map);
       });
     },
   }).addTo(kecLayerGroup);
+}
+
+function buildKecamatanPopupHtml(p) {
+  const activePer = getActivePeriod();
+  const rainRec = getRainfallForKec(p.nama_kecamatan, activePer);
+  return `
+    <div class="popup-box">
+      <div class="popup-title">Kecamatan ${escapeHtml(p.nama_kecamatan)}</div>
+      <div class="popup-sub">Kode: ${escapeHtml(p.kode_kec)} &bull; Luas: ${fmtNum(p.luas_ha, 2)} Ha</div>
+      <div class="popup-grid">
+        <div class="popup-stat">
+          <span>Dominan Kesesuaian</span>
+          <strong>${escapeHtml(p.dominan_kesesuaian_label || p.dominan_kesesuaian)}</strong>
+        </div>
+        <div class="popup-stat">
+          <span>Dominan Prioritas</span>
+          <strong>${escapeHtml(p.dominan_prioritas_label || `Prioritas ${p.dominan_prioritas}`)}</strong>
+        </div>
+        <div class="popup-stat">
+          <span>Lahan Sesuai (S1+S2)</span>
+          <strong>${fmtNum(Number(p.luas_s1_ha) + Number(p.luas_s2_ha), 1)} Ha</strong>
+        </div>
+        <div class="popup-stat">
+          <span>Prioritas Utama (P1+P2)</span>
+          <strong>${fmtNum(Number(p.luas_p1_ha) + Number(p.luas_p2_ha), 1)} Ha</strong>
+        </div>
+        ${
+          rainRec
+            ? `<div class="popup-stat" style="grid-column:1/-1;">
+                <span>Curah Hujan (${escapeHtml(formatPeriode(activePer))})</span>
+                <strong>${fmtNum(rainRec.ch_mm, 1)} mm &bull; ${escapeHtml(rainRec.status_iklim)}</strong>
+              </div>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
 }
 
 function createPksIcon(pks) {
@@ -497,7 +544,6 @@ function buildPksPopupHtml(pks) {
         <button class="btn btn-xs btn-primary" type="button" onclick="window.editPksById(${pks.id})">Edit</button>
         <button class="btn btn-xs btn-danger" type="button" onclick="window.deletePksById(${pks.id})">Hapus</button>
         <button class="btn btn-xs btn-secondary" type="button" onclick="window.bufferFromPksId(${pks.id})">Buffer</button>
-        <button class="btn btn-xs btn-outline" type="button" onclick="window.evaluatePksById(${pks.id})">Kelayakan</button>
       </div>
     </div>
   `;
@@ -513,6 +559,7 @@ function renderPksMarkers() {
     marker.on('click', (e) => {
       if (state.pickMode) {
         L.DomEvent.stopPropagation(e);
+        marker.closePopup();
         handleMapPickClick(e.latlng);
       }
     });
@@ -1016,13 +1063,6 @@ function renderQueryPin(lat, lng, evalRes, openPopup = true) {
   }
 }
 
-function handleMapInspectClick(latlng) {
-  const { lat, lng } = latlng;
-  const evalRes = evaluateSiteFeasibility(lat, lng);
-  document.getElementById('siteEvalBox').innerHTML = buildFeasibilityHtml(evalRes);
-  renderQueryPin(lat, lng, evalRes, true);
-}
-
 // ============================================================================
 // 7. ANALISIS BUFFER / RADIUS JANGKAUAN PKS (TURF.JS)
 // ============================================================================
@@ -1246,19 +1286,23 @@ function cancelPickMode() {
 
 function updatePksFormFeasibilityPreview(lat, lng) {
   const previewBox = document.getElementById('pksFeasibilityPreview');
-  if (Number.isNaN(lat) || Number.isNaN(lng)) {
+  if (
+    !state.isAddPksMode ||
+    Number.isNaN(lat) ||
+    Number.isNaN(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
     previewBox.classList.add('hidden');
+    previewBox.innerHTML = '';
+    queryPinGroup.clearLayers();
     return;
   }
-  const editingId = document.getElementById('pksId').value.trim() || null;
-  const evalRes = evaluateSiteFeasibility(lat, lng, editingId);
+  const evalRes = evaluateSiteFeasibility(lat, lng, null);
   previewBox.innerHTML = buildFeasibilityHtml(evalRes, 'Evaluasi Kelayakan Calon Lokasi PKS');
   previewBox.classList.remove('hidden');
-
-  document.getElementById('siteEvalBox').innerHTML = buildFeasibilityHtml(
-    evalRes,
-    'Hasil Evaluasi Titik Terpilih'
-  );
   renderQueryPin(lat, lng, evalRes, false);
 }
 
@@ -1273,8 +1317,13 @@ function handleMapPickClick(latlng) {
     if (detectedKec) {
       document.getElementById('pksKecamatan').value = detectedKec.properties.nama_kecamatan;
     }
-    updatePksFormFeasibilityPreview(lat, lng);
-    showToast(`Koordinat terpilih (${lat.toFixed(4)}, ${lng.toFixed(4)}) — evaluasi kelayakan diperbarui.`, 'info');
+    if (state.isAddPksMode) {
+      updatePksFormFeasibilityPreview(lat, lng);
+      showToast(`Koordinat terpilih (${lat.toFixed(4)}, ${lng.toFixed(4)}) — evaluasi kelayakan diperbarui.`, 'info');
+    } else {
+      showToast(`Koordinat PKS diperbarui (${lat.toFixed(4)}, ${lng.toFixed(4)}).`, 'info');
+      cancelPickMode();
+    }
   } else if (state.pickMode === 'buffer') {
     state.customBufferPoint = { lat, lng };
     document.getElementById('bufferSourceSelect').value = '__custom__';
@@ -1282,17 +1331,14 @@ function handleMapPickClick(latlng) {
     tag.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
     tag.classList.remove('hidden');
     showToast(`Titik pusat buffer ditetapkan: ${lat.toFixed(4)}, ${lng.toFixed(4)}`, 'info');
+    cancelPickMode();
   }
-
-  cancelPickMode();
 }
 
 map.on('click', (e) => {
   if (state.pickMode) {
     handleMapPickClick(e.latlng);
-    return;
   }
-  handleMapInspectClick(e.latlng);
 });
 
 // Dropdowns
@@ -1368,11 +1414,13 @@ function resetPksForm() {
   document.getElementById('savePksBtn').textContent = 'Simpan Lokasi PKS';
   document.getElementById('pksFeasibilityPreview').classList.add('hidden');
   document.getElementById('pksFeasibilityPreview').innerHTML = '';
+  queryPinGroup.clearLayers();
 }
 
 function openAddPksForm() {
   openRightPanel();
   resetPksForm();
+  state.isAddPksMode = true;
   const sec = document.getElementById('pksFormSection');
   sec.classList.remove('hidden');
   sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1380,6 +1428,7 @@ function openAddPksForm() {
 }
 
 function closePksForm() {
+  state.isAddPksMode = false;
   cancelPickMode();
   resetPksForm();
   document.getElementById('pksFormSection').classList.add('hidden');
@@ -1400,25 +1449,15 @@ async function handlePksSubmit(e) {
   };
 
   try {
-    let savedId = id;
     if (id) {
       await apiFetch(`/api/pks/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
       showToast(`PKS "${payload.nama_pks}" berhasil diperbarui.`);
     } else {
-      const res = await apiFetch('/api/pks', { method: 'POST', body: JSON.stringify(payload) });
-      savedId = res.data ? res.data.id : null;
+      await apiFetch('/api/pks', { method: 'POST', body: JSON.stringify(payload) });
       showToast(`PKS "${payload.nama_pks}" berhasil ditambahkan ke peta.`);
     }
 
     await refreshPksData();
-
-    // Tampilkan hasil evaluasi kelayakan pasca simpan
-    const postEval = evaluateSiteFeasibility(payload.latitude, payload.longitude, savedId);
-    document.getElementById('siteEvalBox').innerHTML = buildFeasibilityHtml(
-      postEval,
-      `Evaluasi Lokasi: ${payload.nama_pks}`
-    );
-
     closePksForm();
     map.flyTo([payload.latitude, payload.longitude], 12, { duration: 0.7 });
   } catch (err) {
@@ -1536,22 +1575,13 @@ window.zoomToPks = (id) => {
   map.flyTo([pks.latitude, pks.longitude], 13, { duration: 0.7 });
 };
 
-window.evaluatePksById = (id) => {
-  const pks = state.pksList.find((p) => p.id === id);
-  if (!pks) return;
-  openRightPanel();
-  const evalRes = evaluateSiteFeasibility(Number(pks.latitude), Number(pks.longitude), pks.id);
-  const box = document.getElementById('siteEvalBox');
-  box.innerHTML = buildFeasibilityHtml(evalRes, `Evaluasi Lokasi: ${pks.nama_pks}`);
-  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  map.closePopup();
-};
-
 window.editPksById = (id) => {
   const pks = state.pksList.find((p) => p.id === id);
   if (!pks) return;
   openRightPanel();
   cancelPickMode();
+  state.isAddPksMode = false;
+  resetPksForm();
 
   const sec = document.getElementById('pksFormSection');
   sec.classList.remove('hidden');
@@ -1567,7 +1597,6 @@ window.editPksById = (id) => {
   document.getElementById('pksFormTitle').textContent = `Edit PKS #${pks.id}`;
   document.getElementById('savePksBtn').textContent = 'Perbarui Lokasi PKS';
 
-  updatePksFormFeasibilityPreview(Number(pks.latitude), Number(pks.longitude));
   sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   map.closePopup();
 };
@@ -1709,23 +1738,31 @@ function bindEvents() {
   // Tambah & kelola PKS
   document.getElementById('addPksBtn').addEventListener('click', openAddPksForm);
   document.getElementById('closePksFormBtn').addEventListener('click', closePksForm);
-  document.getElementById('resetPksFormBtn').addEventListener('click', resetPksForm);
+  document.getElementById('resetPksFormBtn').addEventListener('click', closePksForm);
   document.getElementById('pickPksCoordBtn').addEventListener('click', () => startPickMode('pks'));
   document.getElementById('pksForm').addEventListener('submit', handlePksSubmit);
 
-  // Evaluasi otomatis saat user mengetik koordinat PKS secara manual
+  // Evaluasi otomatis saat user mengubah koordinat PKS secara manual dalam mode + Tambah PKS
   const onManualCoordChange = () => {
-    const lat = parseFloat(document.getElementById('pksLat').value);
-    const lng = parseFloat(document.getElementById('pksLon').value);
-    if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+    const latVal = document.getElementById('pksLat').value.trim();
+    const lonVal = document.getElementById('pksLon').value.trim();
+    const lat = latVal === '' ? NaN : Number(latVal);
+    const lng = lonVal === '' ? NaN : Number(lonVal);
+    if (!Number.isNaN(lat) && !Number.isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
       const det = detectKecamatanAt(lat, lng);
-      if (det && !document.getElementById('pksKecamatan').value.trim()) {
+      if (det) {
         document.getElementById('pksKecamatan').value = det.properties.nama_kecamatan;
       }
-      updatePksFormFeasibilityPreview(lat, lng);
+      if (state.isAddPksMode) {
+        updatePksFormFeasibilityPreview(lat, lng);
+      }
+    } else if (state.isAddPksMode) {
+      updatePksFormFeasibilityPreview(NaN, NaN);
     }
   };
+  document.getElementById('pksLat').addEventListener('input', onManualCoordChange);
   document.getElementById('pksLat').addEventListener('change', onManualCoordChange);
+  document.getElementById('pksLon').addEventListener('input', onManualCoordChange);
   document.getElementById('pksLon').addEventListener('change', onManualCoordChange);
 
   // Buffer controls
