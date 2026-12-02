@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebGIS Intensifikasi Kelapa Sawit — Kabupaten Lampung Utara</title>
+
+  <!-- Leaflet 1.9.4 -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Turf.js 6.5.0 -->
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <!-- KANVAS PETA FULLSCREEN (100vw x 100vh) -->
+  <div id="map"></div>
+
+  <!-- PERINGATAN KONEKSI (Hanya muncul bila server gagal membaca database) -->
+  <div id="dbErrorBanner" class="error-toast-bar hidden" role="alert">
+    <span id="dbErrorMsg">Gagal memuat data peta dari server.</span>
+    <button id="retryLoadBtn" class="btn btn-xs btn-light" type="button">Muat Ulang</button>
+  </div>
+
+  <!-- KONTROL FULLSCREEN BROWSER & INDIKATOR LAYER AKTIF (KIRI ATAS) -->
+  <div class="map-top-left-bar">
+    <button id="fullscreenBtn" class="map-ctrl-btn" type="button" title="Layar Penuh Browser" aria-label="Layar Penuh">
+      <span id="fullscreenIcon">[ ]</span>
+    </button>
+    <div class="map-status-chip">
+      <div class="status-chip-title" id="mapOverlayMode">Prioritas Intensifikasi Sawit</div>
+      <div class="status-chip-sub" id="mapOverlayDetail">Kabupaten Lampung Utara · 23 Kecamatan</div>
+    </div>
+  </div>
+
+  <!-- BANNER MODE PILIH TITIK DI PETA -->
+  <div id="pickModeBanner" class="pick-banner hidden">
+    <span id="pickModeText">Klik lokasi pada peta untuk memilih titik.</span>
+    <button id="cancelPickBtn" class="btn btn-xs btn-danger" type="button">Batal</button>
+  </div>
+
+  <!-- LEGENDA KARTOGRAFI DINAMIS (KIRI BAWAH) -->
+  <div class="map-legend" id="dynamicLegend">
+    <div class="legend-title" id="legendTitle">Prioritas Intensifikasi Sawit</div>
+    <div class="legend-items" id="legendItems"></div>
+  </div>
+
+  <!-- TOMBOL TOGGLE PANEL KANAN MELAYANG -->
+  <button id="togglePanelBtn" class="panel-toggle-btn" type="button" aria-expanded="true" aria-controls="controlPanel">
+    <span id="togglePanelIcon">&#10095;</span>
+    <span id="togglePanelText">Sembunyikan Panel</span>
+  </button>
+
+  <!-- PANEL KONTROL KANAN (COLLAPSIBLE) -->
+  <aside id="controlPanel" class="control-panel">
+    <!-- BAR AKSI PANEL -->
+    <div class="panel-top">
+      <div class="panel-title-block">
+        <div class="panel-title">Peta Kelapa Sawit</div>
+        <div class="panel-subtitle">Kabupaten Lampung Utara</div>
+      </div>
+      <button id="addPksBtn" class="btn btn-primary btn-sm" type="button">+ Tambah PKS</button>
+    </div>
+
+    <div class="panel-scroll">
+      <!-- 1. PILIHAN 3 MODE LAYER UTAMA -->
+      <section class="panel-section">
+        <div class="section-label">Mode Tampilan Peta</div>
+        <div class="mode-selector" role="radiogroup" aria-label="Mode Tampilan Peta">
+          <label class="mode-option active">
+            <input type="radio" name="layerMode" value="priority" checked />
+            <span class="mode-dot" style="background:#15803d;"></span>
+            <span>Prioritas Intensifikasi Sawit</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="layerMode" value="suitability" />
+            <span class="mode-dot" style="background:#65a30d;"></span>
+            <span>Kesesuaian Lahan Sawit</span>
+          </label>
+          <label class="mode-option">
+            <input type="radio" name="layerMode" value="rainfall" />
+            <span class="mode-dot" style="background:#0284c7;"></span>
+            <span>Dinamika Curah Hujan Bulanan</span>
+          </label>
+        </div>
+
+        <div class="layer-toggles">
+          <label class="check-row">
+            <input type="checkbox" id="toggleKecLayer" checked />
+            <span>Batas &amp; Poligon 23 Kecamatan</span>
+          </label>
+          <label class="check-row" id="roadToggleRow">
+            <input type="checkbox" id="toggleRoadLayer" checked />
+            <span>Jaringan Jalan Utama</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="togglePksLayer" checked />
+            <span>Lokasi Pabrik Kelapa Sawit (PKS)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="toggleLabelLayer" />
+            <span>Label Nama Kecamatan</span>
+          </label>
+          <label class="check-row hidden" id="bufferToggleRow">
+            <input type="checkbox" id="toggleBufferLayer" checked />
+            <span>Zona Radius Buffer PKS</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- 2. KONTROL WAKTU CURAH HUJAN (HANYA TAMPIL PADA MODE CURAH HUJAN) -->
+      <section id="rainfallControlCard" class="panel-section hidden">
+        <div class="section-header-row">
+          <div class="section-label">Periode Curah Hujan Bulanan</div>
+          <span class="period-chip" id="activePeriodBadge">-</span>
+        </div>
+
+        <div class="month-nav-row">
+          <button id="prevMonthBtn" class="btn btn-icon" type="button" title="Bulan Sebelumnya" aria-label="Bulan Sebelumnya">&lt;</button>
+          <input type="range" id="timeSlider" min="0" max="11" value="11" step="1" aria-label="Pilih Bulan Curah Hujan" />
+          <button id="nextMonthBtn" class="btn btn-icon" type="button" title="Bulan Berikutnya" aria-label="Bulan Berikutnya">&gt;</button>
+        </div>
+
+        <div class="slider-endpoints">
+          <span id="periodStartLabel">2025-11</span>
+          <span id="activePeriodLabel" class="period-active-text">-</span>
+          <span id="periodEndLabel">2026-10</span>
+        </div>
+
+        <div class="metric-grid-2">
+          <div class="metric-box">
+            <div class="metric-lbl">Rata-rata Kab.</div>
+            <div class="metric-val text-sky" id="activeAvgRain">- mm</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-lbl">Status Agroklimat</div>
+            <div class="metric-val" id="activeClimateStatus" style="font-size:11px;">-</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-lbl">Tertinggi (Basah)</div>
+            <div class="metric-val" id="kpiMaxRain" style="font-size:11px;">-</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-lbl">Terendah (Kering)</div>
+            <div class="metric-val" id="kpiMinRain" style="font-size:11px;">-</div>
+          </div>
+        </div>
+
+        <details class="sub-accordion">
+          <summary>Perbarui Data Curah Hujan Bulanan</summary>
+          <form id="rainForm" class="compact-form">
+            <input type="hidden" id="rainId" />
+            <div class="form-row">
+              <label for="rainKecamatan">Kecamatan</label>
+              <select id="rainKecamatan" required></select>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-row">
+                <label for="rainPeriode">Periode (YYYY-MM)</label>
+                <input type="text" id="rainPeriode" pattern="^\d{4}-(0[1-9]|1[0-2])$" placeholder="2026-10" required />
+              </div>
+              <div class="form-row">
+                <label for="rainMm">Curah Hujan (mm)</label>
+                <input type="number" id="rainMm" min="0" max="3000" step="0.1" placeholder="180.0" required />
+              </div>
+            </div>
+            <div class="form-row">
+              <label for="rainStatus">Klasifikasi Iklim</label>
+              <input type="text" id="rainStatus" placeholder="Otomatis mengikuti curah hujan" />
+            </div>
+            <div class="btn-row">
+              <button id="saveRainBtn" class="btn btn-primary btn-sm flex-1" type="submit">Simpan Curah Hujan</button>
+              <button id="resetRainFormBtn" class="btn btn-secondary btn-sm hidden" type="button">Batal</button>
+            </div>
+          </form>
+
+          <div class="rain-list-filter">
+            <select id="rainFilterPeriode" class="select-xs"></select>
+            <select id="rainFilterKecamatan" class="select-xs"></select>
+          </div>
+          <div id="rainListContainer" class="compact-list"></div>
+        </details>
+      </section>
+
+      <!-- 3. FORM TAMBAH / EDIT PKS (MUNCUL SAAT KLIK + TAMBAH PKS ATAU EDIT POPUP) -->
+      <section id="pksFormSection" class="panel-section section-highlight hidden">
+        <div class="section-header-row">
+          <div class="section-label" id="pksFormTitle">Tambah Pabrik Kelapa Sawit (PKS)</div>
+          <button id="closePksFormBtn" class="btn-text-close" type="button" title="Tutup Form">&times;</button>
+        </div>
+
+        <p class="hint-text">
+          Klik langsung titik lokasi di peta untuk mengisi koordinat otomatis sekaligus mengevaluasi kelayakan penanaman sawit &amp; penempatan PKS.
+        </p>
+
+        <form id="pksForm" class="compact-form">
+          <input type="hidden" id="pksId" />
+
+          <div class="form-row">
+            <label for="pksNama">Nama Pabrik Kelapa Sawit (PKS) *</label>
+            <input type="text" id="pksNama" placeholder="Contoh: PKS Agro Sawit Abung" required />
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="pksKategori">Kategori PKS</label>
+              <select id="pksKategori">
+                <option value="PKS Dalam Wilayah">PKS Dalam Wilayah</option>
+                <option value="PKS Penyangga Perbatasan">PKS Penyangga Perbatasan</option>
+                <option value="PKS Baru / Rencana">PKS Baru / Rencana</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="pksStatus">Status Operasional</label>
+              <select id="pksStatus">
+                <option value="Beroperasi Aktif">Beroperasi Aktif</option>
+                <option value="Rencana Pembangunan">Rencana Pembangunan</option>
+                <option value="Pemeliharaan">Pemeliharaan</option>
+                <option value="Non-Aktif">Non-Aktif</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="pksKecamatan">Kecamatan *</label>
+              <input type="text" id="pksKecamatan" list="kecamatanDatalist" placeholder="Terdeteksi otomatis" required />
+              <datalist id="kecamatanDatalist"></datalist>
+            </div>
+            <div class="form-row">
+              <label for="pksKapasitas">Kapasitas (ton/jam)</label>
+              <input type="number" id="pksKapasitas" min="0" max="500" step="0.5" value="30" required />
+            </div>
+          </div>
+
+          <button id="pickPksCoordBtn" class="btn btn-outline btn-sm w-full" type="button">
+            Pilih Titik Lokasi di Peta
+          </button>
+
+          <div class="form-grid-2">
+            <div class="form-row">
+              <label for="pksLat">Latitude *</label>
+              <input type="number" id="pksLat" step="0.000001" placeholder="-4.750000" required />
+            </div>
+            <div class="form-row">
+              <label for="pksLon">Longitude *</label>
+              <input type="number" id="pksLon" step="0.000001" placeholder="104.820000" required />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label for="pksKet">Keterangan Lokasi</label>
+            <input type="text" id="pksKet" placeholder="Desa, akses jalan, atau catatan teknis" />
+          </div>
+
+          <!-- PREVIEW EVALUASI KELAYAKAN OTOMATIS SEBELUM SIMPAN -->
+          <div id="pksFeasibilityPreview" class="feasibility-box hidden"></div>
+
+          <div class="btn-row">
+            <button id="savePksBtn" class="btn btn-primary btn-sm flex-1" type="submit">Simpan Lokasi PKS</button>
+            <button id="resetPksFormBtn" class="btn btn-secondary btn-sm" type="button">Reset</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 4. EVALUASI KELAYAKAN LOKASI & QUERY TITIK (POINT-IN-POLYGON) -->
+      <section class="panel-section">
+        <div class="section-label">Evaluasi Kelayakan Lokasi (Klik Peta)</div>
+        <div id="siteEvalBox" class="eval-container">
+          <div class="empty-note">
+            Klik titik mana pun pada peta Kabupaten Lampung Utara untuk melihat profil kecamatan, persentase lahan sesuai (S1+S2), proporsi Prioritas 1, curah hujan tahunan, jarak PKS terdekat, dan kesimpulan kelayakan lokasi.
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. ANALISIS BUFFER JANGKAUAN PKS -->
+      <section class="panel-section">
+        <details class="sub-accordion" id="bufferAccordion">
+          <summary>Analisis Radius Jangkauan PKS (Buffer)</summary>
+          <div class="accordion-body">
+            <div class="form-row">
+              <label for="bufferSourceSelect">Titik Pusat Radius</label>
+              <select id="bufferSourceSelect"></select>
+            </div>
+
+            <div class="btn-row" style="margin-top:6px;">
+              <button id="pickBufferPointBtn" class="btn btn-outline btn-xs" type="button">Pilih Titik Bebas di Peta</button>
+              <span id="customBufferCoord" class="coord-tag hidden"></span>
+            </div>
+
+            <div class="form-row" style="margin-top:8px;">
+              <div class="label-between">
+                <label for="bufferRadiusSlider">Radius Jangkauan</label>
+                <strong id="bufferRadiusLabel" class="text-emerald">15 km</strong>
+              </div>
+              <input type="range" id="bufferRadiusSlider" min="5" max="25" value="15" step="1" />
+              <div class="slider-endpoints"><span>5 km</span><span>15 km</span><span>25 km</span></div>
+            </div>
+
+            <div class="btn-row" style="margin-top:8px;">
+              <button id="runBufferBtn" class="btn btn-primary btn-sm flex-1" type="button">Jalankan Analisis Buffer</button>
+              <button id="clearBufferBtn" class="btn btn-secondary btn-sm" type="button">Reset</button>
+            </div>
+
+            <div id="bufferResultBox" class="result-card hidden"></div>
+          </div>
+        </details>
+      </section>
+
+      <!-- 6. DAFTAR PKS & RINGKASAN KABUPATEN -->
+      <section class="panel-section">
+        <details class="sub-accordion">
+          <summary>Daftar Pabrik Kelapa Sawit (<span id="pksListCount">0</span> PKS)</summary>
+          <div id="pksListContainer" class="compact-list" style="margin-top:8px;"></div>
+        </details>
+
+        <details class="sub-accordion" style="margin-top:6px;">
+          <summary>Ringkasan Luas Kabupaten Lampung Utara</summary>
+          <div class="accordion-body">
+            <div class="metric-grid-2" style="margin-bottom:8px;">
+              <div class="metric-box">
+                <div class="metric-lbl">Total Luas Wilayah</div>
+                <div class="metric-val" id="statTotalLuas">- Ha</div>
+              </div>
+              <div class="metric-box">
+                <div class="metric-lbl">Prioritas Utama (P1+P2)</div>
+                <div class="metric-val text-emerald" id="statPrioUtama">- Ha</div>
+              </div>
+            </div>
+            <div class="mini-section-title">Kesesuaian Lahan (S1–N)</div>
+            <div id="kabSuitabilityBars" class="mini-bars"></div>
+            <div class="mini-section-title" style="margin-top:8px;">Prioritas Intensifikasi (P1–P4)</div>
+            <div id="kabPriorityBars" class="mini-bars"></div>
+          </div>
+        </details>
+      </section>
+    </div>
+  </aside>
+
+  <!-- NOTIFIKASI TOAST -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

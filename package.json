@@ -1,0 +1,28 @@
+{
+  "name": "webgis-sawit-lampura",
+  "version": "1.0.0",
+  "description": "WebGIS Full-Stack Kesesuaian Lahan, Aksesibilitas Jalan, dan Dinamika Curah Hujan untuk Intensifikasi Kelapa Sawit Rakyat di Kabupaten Lampung Utara",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "seed": "node src/seed.js"
+  },
+  "keywords": [
+    "webgis",
+    "leaflet",
+    "turfjs",
+    "postgresql",
+    "express",
+    "lampung-utara",
+    "kelapa-sawit"
+  ],
+  "author": "Filut Ridho Aji (2417051061) & Rahmad Veri Apriansah (2417051036) - Ilmu Komputer B, Universitas Lampung",
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.3"
+  }
+}
