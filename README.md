@@ -163,20 +163,7 @@ Buka browser dan akses: **`http://localhost:3000`**
 
 > *(Isi tautan berikut setelah aplikasi di-deploy ke Render / Railway / Vercel + Neon / Supabase)*
 
-- **URL Aplikasi WebGIS:** `[https://webgis-sawit-lampura.onrender.com]` *(ganti dengan link deployment aktif)*
-- **Repositori GitHub:** `[https://github.com/<username>/webgis-sawit-lampura]` *(ganti dengan link repositori Anda)*
+- **URL Aplikasi WebGIS:** `[https://webgis-sawit-lampura.vercel.app]`
+- **Repositori GitHub:** `[https://github.com/ridororo/webgis-sawit-lampura]` 
 
 ---
-
-## Screenshot Aplikasi
-
-> *(Lampirkan tangkapan layar aplikasi di folder `docs/screenshots/` dan perbarui path di bawah ini)*
-
-1. **Tampilan Utama Peta Multi-Layer & Time Slider Curah Hujan (Esri World Imagery):**
-   `![Tampilan Utama WebGIS](docs/screenshots/01_peta_utama_time_slider.png)`
-2. **Mode Dominasi Zona Prioritas Intensifikasi & Popup Statistik Kecamatan:**
-   `![Zona Prioritas Intensifikasi](docs/screenshots/02_prioritas_intensifikasi.png)`
-3. **Fitur CRUD Data PKS & Curah Hujan Tersimpan ke PostgreSQL:**
-   `![Panel CRUD Database](docs/screenshots/03_crud_pks_curah_hujan.png)`
-4. **Hasil Analisis Spasial Buffer Radius PKS & Query Point-in-Polygon (Turf.js):**
-   `![Analisis Buffer dan Point in Polygon](docs/screenshots/04_analisis_buffer_turfjs.png)`
